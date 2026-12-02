@@ -1,0 +1,62 @@
+name: Manter app acordado
+
+on:
+  schedule:
+    - cron: "0 */6 * * *"   # a cada 6 horas (UTC)
+  workflow_dispatch:         # permite rodar na mão pela aba Actions
+
+jobs:
+  keepalive:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      APP_URL: https://eduacess.streamlit.app/   # confirme o endereço do seu app
+    steps:
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Instalar Playwright
+        run: |
+          pip install playwright
+          playwright install --with-deps chromium
+
+      - name: Visitar o app
+        run: |
+          python - <<'EOF'
+          import os, re, sys
+          from playwright.sync_api import sync_playwright
+
+          url = os.environ["APP_URL"]
+
+          with sync_playwright() as p:
+              browser = p.chromium.launch()
+              page = browser.new_page()
+              page.goto(url, wait_until="domcontentloaded", timeout=90000)
+              page.wait_for_timeout(10000)
+
+              # se o app estiver dormindo, clica no botão de acordar
+              for f in page.frames:
+                  btn = f.get_by_role("button", name=re.compile("back up", re.I))
+                  if btn.count():
+                      btn.first.click()
+                      print("App estava dormindo: botão de acordar clicado")
+                      break
+              else:
+                  print("App já estava acordado")
+
+              # espera o app renderizar (até 3 minutos)
+              ok = False
+              for _ in range(36):
+                  page.wait_for_timeout(5000)
+                  ok = any(f.query_selector('[data-testid="stApp"]') for f in page.frames)
+                  if ok:
+                      break
+
+              if ok:
+                  page.wait_for_timeout(30000)  # mantém a sessão aberta um pouco
+
+              print("App renderizado:", ok)
+              browser.close()
+              sys.exit(0 if ok else 1)
+          EOF
